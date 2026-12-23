@@ -44,10 +44,11 @@ def verdict(odds: pd.DataFrame) -> tuple[str, str]:
 
 
 def filter_text(plain: pd.Series, healthy: pd.Series) -> str:
-    """Whether leaving out unhealthy companies helped, over the short period it can be tested."""
-    better = "helped" if healthy["lead"] > plain["lead"] else "did not help"
-    return (f"Company health filter: over {healthy['dates']:.0f} recent months it {better}. Lead over {STYLE.main_hold}: "
-            f"{healthy['lead'] * 100:+.1f} points with the filter, {plain['lead'] * 100:+.1f} without.")
+    """Whether leaving out weak companies would have helped, over the short period it can be tested."""
+    better = "would have helped" if healthy["lead"] > plain["lead"] else "would not have helped"
+    return (f"Leaving out companies that fail half or more of 9 health checks {better} over {healthy['dates']:.0f} "
+            f"recent months: lead over {STYLE.main_hold} {healthy['lead'] * 100:+.1f} points without them, "
+            f"{plain['lead'] * 100:+.1f} with them. So health is shown for each stock but does not decide the list.")
 
 
 def factor_table(tests: pd.DataFrame, meanings: dict[str, str], chosen: dict[str, int]) -> pd.DataFrame:

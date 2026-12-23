@@ -8,7 +8,8 @@ How stocks are picked:
     1. Price factors are tested on 10 years. Those that passed in the first half make up a
        score, and the second half shows how well that score worked.
     2. Index members are ranked on the score within their size group.
-    3. Companies that fail more than half of their health checks are left out.
+    3. Company health is shown for each pick but does not decide the list: leaving out weak
+       companies did not help in the years it could be tested. The report repeats that test.
 """
 from __future__ import annotations
 
@@ -46,17 +47,19 @@ def analyse(members: pd.DataFrame, history: dict[str, pd.DataFrame]) -> dict:
     odds = study.odds(study.test_picks(score, ahead, turnover, eligible, later), STYLE)
 
     listed = [s for s in members.index if s in close.columns]
-    records = company.get(listed)
-    lenders = {s for s in listed if members.loc[s, "industry"] == "Financial Services"}
     recent = later[later >= close.index[-1] - pd.DateOffset(months=COMPANY_MONTHS)]
+    # Company factors are tested on the stocks that were big enough at the time. Testing only
+    # today's index members would flatter weak companies that happened to recover.
+    then = {s for day in recent for s in study.size_groups(turnover.loc[day].where(eligible.loc[day])).index}
+    records = company.get([*listed, *sorted(then - set(listed))])
+    lenders = {s for s, r in records.items() if r.get("info", {}).get("sector") == "Financial Services"}
     accounts = fundamental.history(records, close, recent)
-    known = eligible & eligible.columns.isin(listed)  # accounts are fetched for index members only
-    company_tests = study.summarise(study.run(accounts, ahead, turnover, known, recent), STYLE.overlap(), True)
+    company_tests = study.summarise(study.run(accounts, ahead, turnover, eligible, recent), STYLE.overlap(), True)
     share = fundamental.health(accounts, lenders)
     plain = score.loc[recent].where(share.notna())
     main = {STYLE.main_hold: ahead[STYLE.main_hold]}
     row = (study.TOGETHER, STYLE.main_hold)
-    unfiltered, filtered = (study.odds(study.test_picks(s, main, turnover, known, recent), STYLE).loc[row]
+    unfiltered, filtered = (study.odds(study.test_picks(s, main, turnover, eligible, recent), STYLE).loc[row]
                             for s in (plain, plain.where(share > HEALTHY)))
 
     perf = reasons.performance(close[listed])
@@ -67,12 +70,11 @@ def analyse(members: pd.DataFrame, history: dict[str, pd.DataFrame]) -> dict:
     table = members.loc[listed].join(now.rename("score")).join(perf).dropna(subset=["score"])
     checked = pd.DataFrame({s: figures.calculate(records[s], table.loc[s, "price"], on) for s in table.index}).T
     table = table.join(checked.drop(columns=["sector", "industry"]))
-    # The same nine checks as in the test above; a company without accounts stays in and is marked.
     health = fundamental.health(fundamental.history(records, close, close.index[-1:]), lenders).iloc[0]
-    healthy = ~(health.reindex(table.index) <= HEALTHY)
+    table["weak"] = health.reindex(table.index) <= HEALTHY
     picks = pd.concat([
         g.nlargest(study.PICKS, "score").assign(rank=range(1, study.PICKS + 1))
-        for _, g in table[healthy].groupby("size", sort=False)]).rename_axis("symbol")
+        for _, g in table.groupby("size", sort=False)]).rename_axis("symbol")
     picks = picks.join(pd.DataFrame({s: reasons.biggest_day(close[s], history["Volume"][s]) for s in picks.index}).T)
     picks = picks.join(pd.DataFrame({s: reasons.explain(p, industries) for s, p in picks.iterrows()}).T)
 

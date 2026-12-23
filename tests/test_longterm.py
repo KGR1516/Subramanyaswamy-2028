@@ -104,6 +104,18 @@ def test_history_before_an_unadjusted_split_is_dropped():
     assert close["A"].isna().sum() == 20 and close["B"].notna().all()
 
 
+def test_a_wrong_adjustment_on_a_split_day_is_dropped():
+    now = datetime(2026, 12, 22, 18, tzinfo=session.IST)
+    day = frames([50.0] * 25 + [60.0] * 5)  # +20% on the day of the split
+    day["Volume"] = day["Close"] * 0 + 1000
+    splits = day["Close"] * 0
+    splits.iloc[25, 0] = 20.0
+    wrong = prices.clean({**day, prices.SPLITS: splits}, now=now)
+    assert wrong["Close"]["A"].notna().sum() == 5 and set(wrong) == {"Close", "Volume"}
+    real = prices.clean({**day, prices.SPLITS: splits * 0}, now=now)  # the same move without a split is news
+    assert real["Close"]["A"].notna().all()
+
+
 @pytest.mark.parametrize("now, got, warned", [
     ("2026-12-23T11:00", "2026-12-22", False), ("2026-12-23T18:00", "2026-12-22", True),
     ("2026-12-28T08:00", "2026-12-25", False)])
@@ -156,7 +168,7 @@ def test_missing_company_data_is_reported_and_never_invented():
 
 def explained(**changes):
     row = dict(industry="Healthcare", earnings_growth=0.4, revenue_growth=0.1, big_rise=0.1, big_volume=5.0,
-               big_day=pd.Timestamp("2026-08-03"), swings=0.3, below_high=-0.02, pe_ratio=30.0, debt_ratio=0.1,
+               big_day=pd.Timestamp("2026-08-03"), swings=0.3, weak=False, below_high=-0.02, pe_ratio=30.0, debt_ratio=0.1,
                figures_check="Complete")
     industries = pd.DataFrame({"median": [0.24, 0.01], "rank": [1, 2], "strong": [True, False]},
                               index=["Healthcare", "Power"])
@@ -170,6 +182,60 @@ def test_reasons_and_confidence():
         "One-off news or results", "Guessing", "profit is falling")
     assert explained(industry="New", earnings_growth=np.nan, revenue_growth=np.nan, big_rise=0.03) == (
         "No clear reason found", "Guessing", "none flagged")
+
+
+# ------------------------------------------------------------ company figures
+@pytest.fixture
+def yahoo(monkeypatch, tmp_path):
+    """A fake Yahoo that can refuse service; returns the list of companies asked for."""
+    asked, refuse, naps = [], set(), []
+
+    class Ticker:
+        def __init__(self, name):
+            self.name = name.removesuffix(settings.YF_SUFFIX)
+
+        def get_info(self):
+            asked.append(self.name)
+            if self.name in refuse:
+                raise RuntimeError("401 Unauthorized")
+            return {"marketCap": 5.0, "trailingPE": 20.0, "beta": None, "unused": 1}
+
+    def sleep(seconds):
+        naps.append(seconds)
+        refuse.clear()  # Yahoo relents after a pause
+
+    import yfinance
+    monkeypatch.setattr(yfinance, "Ticker", Ticker)
+    monkeypatch.setattr(settings, "COMPANY_CACHE", tmp_path / "company.json")
+    monkeypatch.setattr(company.time, "sleep", sleep)
+    return asked, refuse, naps
+
+
+def test_company_answers_are_saved_and_reused(yahoo):
+    asked, _, _ = yahoo
+    first = company.get(["A", "B"], ("info",))
+    assert first["A"]["info"] == {"marketCap": 5.0, "trailingPE": 20.0}
+    assert company.get(["A", "B", "C"], ("info",))["B"] == first["B"]
+    assert asked == ["A", "B", "C"]
+
+
+def test_refusals_pause_then_recover_every_company(yahoo):
+    asked, refuse, naps = yahoo
+    names = [f"N{i}" for i in range(20)]
+    refuse.update(names[8:])
+    got = company.get(names, ("info",))
+    assert all("info" in r for r in got.values()) and len(naps) == 1
+    assert len(asked) == 25  # five refused companies were asked again, nothing else
+
+
+def test_companies_yahoo_does_not_know_are_skipped(yahoo, monkeypatch):
+    asked, refuse, _ = yahoo
+    unknown = [f"X{i}" for i in range(5)]
+    refuse.update(unknown)
+    monkeypatch.setattr(company.time, "sleep", lambda _: None)
+    got = company.get(["A", *unknown, "B"], ("info",))
+    assert "info" in got["B"] and not any(got[x] for x in unknown)
+    assert len(asked) == 12  # each unknown company was asked for twice, then left
 
 
 # ----------------------------------------------------------------- whole run
@@ -204,25 +270,28 @@ def faked(monkeypatch, tmp_path, trending):
     monkeypatch.setattr(session, "now_ist", lambda: datetime(2026, 12, 23, 11, tzinfo=session.IST))
     monkeypatch.setattr(settings, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(sys, "argv", ["longterm"])
-    # Every fifth company is unhealthy and must not be picked.
+    # Every fifth company is weak: it may be picked, but must be marked.
     monkeypatch.setattr(company, "get", lambda syms: {s: record(0.4 if int(s[1:]) % 5 == 0 else 1.3) for s in syms})
     return tmp_path, missing
 
 
-def test_whole_run_writes_ten_healthy_stocks_of_each_size(faked, capsys):
+def test_whole_run_writes_ten_stocks_of_each_size(faked, capsys):
     out, _ = faked
     cli.main()
     printed = capsys.readouterr().out
     sheets = pd.read_excel(out / "longterm_2026-12-22.xlsx", sheet_name=None)
     top = sheets["Top 30"]
     assert top["Size"].value_counts().to_dict() == {"Large": 10, "Mid": 10, "Small": 10}
-    assert not (top["Symbol"].str[1:].astype(int) % 5 == 0).any()
+    weak = top["Symbol"].str[1:].astype(int) % 5 == 0
+    assert weak.any() and (top["What could go wrong"].str.contains("health checks") == weak).all()
     assert top[["Main reason", "Confidence", "Evidence", "Company checks passed"]].notna().all().all()
     assert set(sheets["Price Factors"]["Factor"]) == set(technical.FACTORS)
     assert set(sheets["Company Factors"]["Factor"]) <= set(fundamental.FACTORS)
     assert "Works" not in set(sheets["Company Factors"]["Result"])
-    assert len(sheets["10-Year Winners"]) == 30 and (sheets["Company Figures"]["Data check"] == "Complete").all()
-    assert "SUPPORTED" in printed and "Company health filter" in printed and "WARNING" not in printed
+    assert len(sheets["10-Year Winners"]) == 30
+    checked = sheets["Company Figures"]["Data check"]  # weak companies' accounts disagree with the fake Yahoo figure
+    assert (checked[~weak] == "Complete").all() and checked[weak].str.contains("but 19% on Yahoo").all()
+    assert "SUPPORTED" in printed and "9 health checks" in printed and "WARNING" not in printed
     assert all(s in printed for s in top["Symbol"])
 
 

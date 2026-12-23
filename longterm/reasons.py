@@ -89,6 +89,7 @@ def explain(row: pd.Series, industries: pd.DataFrame) -> dict:
         (f"expensive at {row['pe_ratio']:.0f}x profit", row["pe_ratio"] > 60),
         ("profit is falling", pd.notna(profit) and profit < 0),
         ("high debt", row["debt_ratio"] > 1.5),
+        ("fails half or more of 9 company health checks", bool(row["weak"])),
         ("no company figures available", row["figures_check"] == "No figures from Yahoo"),
     ) if true]
     return {"reason": " + ".join(causes), "confidence": confidence,

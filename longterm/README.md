@@ -18,7 +18,8 @@ month, using the `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` and `RECIPIENT_EMAIL` sec
 2. Factors that passed in the first 5 years make up a score. The last 5 years, which played
    no part in that choice, show how well the score worked. The report opens with the verdict.
 3. Index members are ranked on the score within their size group.
-4. Companies that fail half or more of 9 health checks are left out.
+4. Company health is shown for each pick but does not decide the list, because leaving out
+   weak companies did not help in the years it could be tested. Each report repeats that test.
 
 ## Limits
 

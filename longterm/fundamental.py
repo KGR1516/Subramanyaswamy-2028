@@ -42,7 +42,7 @@ FACTORS = {
     "Cheap on EBITDA": "Operating cash profit against market value plus net debt (EV/EBITDA upside down)",
     "Dividend yield": "Dividends paid as a share of market value",
     # Overall health
-    "Steady profit growth": "How little profit growth varies from year to year",
+    "Uneven profit growth": "How much profit growth varies from year to year",
     "Piotroski score": "0-9 checklist of profit, cash, debt and efficiency",
 }
 VALUE = {"Earnings yield": "profit", "Book yield": "equity", "Sales yield": "sales", "Cash flow yield": "free_cash",
@@ -78,8 +78,7 @@ def ratios(t: pd.DataFrame) -> pd.DataFrame:
         "Cash conversion": _over(t["operating_cash"], t["profit"]),
         "Accruals": (t["profit"] - t["operating_cash"]) / t["assets"],
     }, index=t.index)
-    swing = out["Profit growth"].rolling(3, min_periods=2).std()
-    out["Steady profit growth"] = -swing
+    out["Uneven profit growth"] = out["Profit growth"].rolling(3, min_periods=2).std()
     checks = pd.DataFrame({
         "profit": (t["profit"] > 0).where(t["profit"].notna()),
         "cash": (t["operating_cash"] > 0).where(t["operating_cash"].notna()),
