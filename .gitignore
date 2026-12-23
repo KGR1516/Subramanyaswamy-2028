@@ -2,3 +2,5 @@
 audit.db
 __pycache__/
 *.pyc
+output/
+cache/
