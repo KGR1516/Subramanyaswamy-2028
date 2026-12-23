@@ -1,0 +1,62 @@
+name: Long-term Stock List
+
+on:
+  schedule:
+    - cron: '17 2 1 * *'   # 07:47 IST on the 1st of each month
+  workflow_dispatch: {}
+  pull_request:            # trial run on changes to this feature; never emails
+    paths:
+      - 'longterm/**'
+      - 'tests/test_longterm.py'
+      - 'requirements-longterm.txt'
+      - '.github/workflows/longterm.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  longterm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements-longterm.txt pytest
+
+      - name: Run tests
+        run: python -m pytest -q tests/test_longterm.py
+
+      # Company figures are kept between runs so Yahoo is asked for little each time.
+      - uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: company-${{ github.run_id }}
+          restore-keys: company-
+
+      - name: Build the list (trial, no email)
+        if: github.event_name == 'pull_request'
+        run: python -m longterm
+
+      - name: Build and email the list
+        if: github.event_name != 'pull_request'
+        env:
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          RECIPIENT_EMAIL: ${{ secrets.RECIPIENT_EMAIL }}
+        run: python -m longterm --email
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: cache
+          key: company-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: longterm-report
+          path: output/longterm_*.xlsx

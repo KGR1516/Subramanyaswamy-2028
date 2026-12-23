@@ -6,6 +6,8 @@ and sends BUY signals to your Telegram. Everything runs on your machine — no
 cloud backend. No orders are ever placed; this is analysis only, and not
 investment advice.
 
+The separate long-term stock list lives in [`longterm/`](longterm/README.md).
+
 ## What it does
 
 1. **Scout** screens a stock universe for movers.

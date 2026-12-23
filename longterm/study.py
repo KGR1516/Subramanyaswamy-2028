@@ -15,6 +15,7 @@ STRONG, SOME = 3.0, 2.0  # t-values; 3 rather than 2 because dozens of factors a
 PICKS = 10
 TOGETHER = "All 30"
 GROUP_SIZES = {"Large": 100, "Mid": 150, "Small": 250}
+MIN_STOCKS = 350  # on a test date; fewer would leave the small group too thin
 
 
 @dataclass(frozen=True)
@@ -63,7 +64,7 @@ def run(scores: dict[str, pd.DataFrame], ahead: dict[str, pd.DataFrame], turnove
     for day in dates:
         groups = size_groups(turnover.loc[day].where(eligible.loc[day]))
         members = groups.index
-        if len(members) < sum(GROUP_SIZES.values()):
+        if len(members) < MIN_STOCKS:
             continue
         table = pd.DataFrame({name: s.loc[day, members] for name, s in scores.items()}).astype(float)
         rank = table.groupby(groups).rank(pct=True, method="average")
@@ -141,7 +142,7 @@ def combine(scores: dict[str, pd.DataFrame], chosen: dict[str, int], turnover: p
 
 def score_now(values: dict[str, pd.Series], chosen: dict[str, int], groups: pd.Series) -> pd.Series:
     """Combined score of each stock in `groups`; needs at least half of the factors."""
-    table = pd.DataFrame({n: v.reindex(groups.index).astype(float) * chosen[n] for n, v in values.items()})
+    table = pd.DataFrame({n: values[n].reindex(groups.index).astype(float) * side for n, side in chosen.items()})
     ranks = table.groupby(groups).rank(pct=True)
     return ranks.mean(axis=1).where(ranks.notna().mean(axis=1) >= 0.5)
 

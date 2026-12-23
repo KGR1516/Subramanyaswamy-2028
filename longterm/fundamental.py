@@ -123,3 +123,29 @@ def history(records: dict[str, dict], close: pd.DataFrame, dates: pd.DatetimeInd
             if name in at:
                 tables[name][sym] = at[name]
     return {name: pd.DataFrame(t, index=dates).reindex(columns=close.columns) for name, t in tables.items() if t}
+
+
+HEALTH = {  # the same checks as in figures.CHECKS, for past reports
+    "Return on equity": lambda v: v >= 0.15,
+    "Return on capital": lambda v: v >= 0.15,
+    "Net margin": lambda v: v > 0,
+    "Sales growth": lambda v: v >= 0.10,
+    "Profit growth": lambda v: v >= 0.10,
+    "Debt to equity": lambda v: v <= 1,
+    "Interest cover": lambda v: v >= 3,
+    "Cash conversion": lambda v: v >= 0.8,
+    "Piotroski score": lambda v: v >= 6,
+}
+NOT_FOR_LENDERS = {"Return on capital", "Debt to equity", "Interest cover", "Cash conversion"}
+
+
+def health(values: dict[str, pd.DataFrame], lenders: set[str]) -> pd.DataFrame:
+    """Share of health checks passed on each date; unknown with fewer than 4 answers."""
+    passed, known = 0, 0
+    for name, test in HEALTH.items():
+        table = values[name].copy()
+        if name in NOT_FOR_LENDERS:
+            table[[c for c in table.columns if c in lenders]] = np.nan
+        known = known + table.notna().astype(int)
+        passed = passed + (test(table) & table.notna()).astype(int)
+    return (passed / known.where(known >= 4)).astype(float)
