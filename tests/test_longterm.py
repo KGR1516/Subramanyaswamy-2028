@@ -104,16 +104,20 @@ def test_history_before_an_unadjusted_split_is_dropped():
     assert close["A"].isna().sum() == 20 and close["B"].notna().all()
 
 
-def test_a_wrong_adjustment_on_a_split_day_is_dropped():
+@pytest.mark.parametrize("ratio, move, kept", [
+    (20.0, 1.195, 30),    # Bosch, 23 Dec 2026: a real 19% rise on the day of a 20-for-1 split and bonus
+    (1.5, 1 / 1.5, 5),    # a 1:2 bonus Yahoo did not adjust for
+    (1.5, 1.5, 5),        # the same bonus adjusted twice
+    (1.5, 0.93, 30),      # a normal fall on a correctly adjusted bonus day
+    (0.0, 0.7, 30),       # a crash without any split is real
+])
+def test_only_wrong_split_adjustments_are_dropped(ratio, move, kept):
     now = datetime(2026, 12, 22, 18, tzinfo=session.IST)
-    day = frames([50.0] * 25 + [60.0] * 5)  # +20% on the day of the split
-    day["Volume"] = day["Close"] * 0 + 1000
+    day = frames([50.0] * 25 + [50.0 * move] * 5)
     splits = day["Close"] * 0
-    splits.iloc[25, 0] = 20.0
-    wrong = prices.clean({**day, prices.SPLITS: splits}, now=now)
-    assert wrong["Close"]["A"].notna().sum() == 5 and set(wrong) == {"Close", "Volume"}
-    real = prices.clean({**day, prices.SPLITS: splits * 0}, now=now)  # the same move without a split is news
-    assert real["Close"]["A"].notna().all()
+    splits.iloc[25, 0] = ratio
+    got = prices.clean({**day, prices.SPLITS: splits}, now=now)
+    assert got["Close"]["A"].notna().sum() == kept and set(got) == {"Close", "Volume"}
 
 
 @pytest.mark.parametrize("now, got, warned", [
@@ -169,7 +173,7 @@ def test_missing_company_data_is_reported_and_never_invented():
 def explained(**changes):
     row = dict(industry="Healthcare", earnings_growth=0.4, revenue_growth=0.1, big_rise=0.1, big_volume=5.0,
                big_day=pd.Timestamp("2026-08-03"), swings=0.3, weak=False, below_high=-0.02, pe_ratio=30.0, debt_ratio=0.1,
-               figures_check="Complete")
+               figures_check="Complete", profit_growth_year=0.5, sales_growth_year=0.2)
     industries = pd.DataFrame({"median": [0.24, 0.01], "rank": [1, 2], "strong": [True, False]},
                               index=["Healthcare", "Power"])
     out = reasons.explain(pd.Series({**row, **changes}), industries)
@@ -180,7 +184,10 @@ def test_reasons_and_confidence():
     assert explained() == ("Profit growth + Strong industry", "Likely", "none flagged")
     assert explained(industry="Power", earnings_growth=-0.2) == (
         "One-off news or results", "Guessing", "profit is falling")
-    assert explained(industry="New", earnings_growth=np.nan, revenue_growth=np.nan, big_rise=0.03) == (
+    no_quarter = dict(industry="Power", earnings_growth=np.nan, revenue_growth=np.nan)
+    assert explained(**no_quarter)[:2] == ("Profit growth", "Likely")  # from the yearly accounts
+    assert explained(industry="New", earnings_growth=np.nan, revenue_growth=np.nan, big_rise=0.03,
+                     profit_growth_year=np.nan, sales_growth_year=np.nan) == (
         "No clear reason found", "Guessing", "none flagged")
 
 

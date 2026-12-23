@@ -59,7 +59,11 @@ def _pct(x: float) -> str:
 
 def explain(row: pd.Series, industries: pd.DataFrame) -> dict:
     """Main reason, confidence, evidence and risks for one pick."""
-    profit, sales = row["earnings_growth"], row["revenue_growth"]
+    # Yahoo sometimes has no quarterly figures; the yearly accounts are the next best.
+    quarterly = pd.notna(row["earnings_growth"]) or pd.notna(row["revenue_growth"])
+    profit, sales = (row["earnings_growth"], row["revenue_growth"]) if quarterly else (
+        row["profit_growth_year"], row["sales_growth_year"])
+    period = "latest quarterly" if quarterly else "last yearly"
     group = industries.loc[row["industry"]] if row["industry"] in industries.index else None
     strong = group is not None and bool(group["strong"])
     growing = pd.notna(profit) and profit >= GOOD_GROWTH and not (pd.notna(sales) and sales <= 0)
@@ -74,9 +78,9 @@ def explain(row: pd.Series, industries: pd.DataFrame) -> dict:
 
     evidence = []
     if pd.notna(profit):
-        evidence.append(f"latest quarterly profit {_pct(profit)} on a year ago")
+        evidence.append(f"{period} profit {_pct(profit)} on a year ago")
     if pd.notna(sales):
-        evidence.append(f"sales {_pct(sales)}")
+        evidence.append(f"{period} sales {_pct(sales)}" if pd.isna(profit) else f"sales {_pct(sales)}")
     if group is not None:
         evidence.append(f"{row['industry']} is #{group['rank']:.0f} of {len(industries)} industries "
                         f"over 6 months ({_pct(group['median'])} median)")
